@@ -104,10 +104,10 @@ async def test_standby_reports_missing_settings(api, coordinator, action):
 
     with (
         patch(f"{API_MODULE}.edilkamin.device_info", AsyncMock(return_value=INFO)),
-        patch(f"{API_MODULE}.edilkamin.mqtt_command", AsyncMock()) as command,
+        patch(f"{API_MODULE}.get_async_client") as client,
         pytest.raises(HomeAssistantError, match="did not return") as error,
     ):
         await getattr(entity, action)()
 
     assert isinstance(error.value, SettingsUnavailableError)
-    command.assert_not_called()
+    client.assert_not_called()

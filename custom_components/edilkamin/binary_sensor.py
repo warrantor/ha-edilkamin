@@ -9,6 +9,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
@@ -101,6 +102,12 @@ class EdilkaminCheckBinarySensor(BinarySensorEntity):
         try:
             await self._api.check()
             self._state = False
+            self.async_write_ha_state()
+        except HomeAssistantError as e:
+            # Log an expected failure once, until the check succeeds again
+            if not self._state:
+                _LOGGER.warning("Check configuration failed: %s", e)
+            self._state = True
             self.async_write_ha_state()
         except Exception:
             self._state = True

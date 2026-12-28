@@ -1,12 +1,21 @@
 from collections.abc import Awaitable, Callable
 import logging
+import re
 
 import edilkamin
+from edilkamin.api import format_mac
+from edilkamin.utils import get_endpoint, get_headers
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.httpx_client import get_async_client
 import httpx
 
 _LOGGER = logging.getLogger(__name__)
+
+# The cloud waits about 15 seconds for the stove before it answers with a 504.
+COMMAND_TIMEOUT = 20
+# Home Assistant warns about entity updates that take over 10 seconds.
+CHECK_TIMEOUT = 9
 
 
 class EdilkaminAsyncApi:
@@ -89,7 +98,9 @@ class EdilkaminAsyncApi:
 
     async def check(self):
         """Call check config."""
-        await self.execute_command({"name": "check", "value": False})
+        await self.execute_command(
+            {"name": "check", "value": False}, timeout=CHECK_TIMEOUT
+        )
 
     async def get_token(self):
         """Return a valid token, reusing the shared provider when available."""
@@ -137,14 +148,33 @@ class EdilkaminAsyncApi:
         """Set the manual power level."""
         await self.execute_command({"name": "power_level", "value": value})
 
-    async def execute_command(self, payload: dict) -> str:
-        """Execute the command."""
+    async def execute_command(
+        self,
+        payload: dict,
+        timeout: float = COMMAND_TIMEOUT,  # noqa: ASYNC109
+    ) -> str:
+        """Execute the command.
+
+        Sent without edilkamin.mqtt_command, which gives up after 5 seconds.
+        """
         token = await self.get_token()
         _LOGGER.debug("Execute command with payload = %s", payload)
         try:
-            return await edilkamin.mqtt_command(token, self._mac_address, payload)
-        except httpx.HTTPStatusError as e:
-            raise CommandRejectedError(payload["name"], e.response) from e
+            response = await get_async_client(self._hass).put(
+                get_endpoint("mqtt/command"),
+                json={"mac_address": format_mac(self._mac_address), **payload},
+                headers=get_headers(token),
+                timeout=timeout,
+            )
+        except httpx.TimeoutException as e:
+            raise StoveNotRespondingError(payload["name"]) from e
+        except httpx.RequestError as e:
+            raise CloudUnreachableError(payload["name"]) from e
+        if response.status_code == httpx.codes.GATEWAY_TIMEOUT:
+            raise StoveNotRespondingError(payload["name"])
+        if response.is_error:
+            raise CommandRejectedError(payload["name"], response)
+        return response.json()
 
 
 class HttpError(Exception):
@@ -175,6 +205,25 @@ class SettingsUnavailableError(EdilkaminApiError, HomeAssistantError):
         super().__init__("The Edilkamin cloud did not return the stove settings.")
 
 
+class StoveNotRespondingError(EdilkaminApiError, HomeAssistantError):
+    """Exception raised when the stove does not answer in time."""
+
+    def __init__(self, command: str):
+        super().__init__(
+            f"The stove did not answer the command {command} in time. "
+            "Check its Wi-Fi connection."
+        )
+
+
+class CloudUnreachableError(EdilkaminApiError, HomeAssistantError):
+    """Exception raised when the cloud cannot be reached."""
+
+    def __init__(self, command: str):
+        super().__init__(
+            f"Could not reach the Edilkamin cloud for the command {command}."
+        )
+
+
 class CommandRejectedError(EdilkaminApiError, HomeAssistantError):
     """Exception raised when the cloud refuses a command, with its reason."""
 
@@ -186,6 +235,9 @@ class CommandRejectedError(EdilkaminApiError, HomeAssistantError):
         if isinstance(reason, dict):
             # Skip the "error" key: it can contain account and device IDs
             reason = reason.get("serviceError") or reason.get("message")
+        if isinstance(reason, str):
+            # The cloud can echo the command, including the MAC address
+            reason = re.sub(r"[0-9a-fA-F]{12,}", "<id>", reason)
         message = (
             f"The Edilkamin cloud rejected the command {command} "
             f"(HTTP {response.status_code}): {reason or 'no reason given'}"
