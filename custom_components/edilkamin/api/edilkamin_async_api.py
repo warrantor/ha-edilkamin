@@ -4,6 +4,7 @@ import logging
 import edilkamin
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+import httpx
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -140,7 +141,10 @@ class EdilkaminAsyncApi:
         """Execute the command."""
         token = await self.get_token()
         _LOGGER.debug("Execute command with payload = %s", payload)
-        return await edilkamin.mqtt_command(token, self._mac_address, payload)
+        try:
+            return await edilkamin.mqtt_command(token, self._mac_address, payload)
+        except httpx.HTTPStatusError as e:
+            raise CommandRejectedError(payload["name"], e.response) from e
 
 
 class HttpError(Exception):
@@ -169,3 +173,23 @@ class SettingsUnavailableError(EdilkaminApiError, HomeAssistantError):
 
     def __init__(self):
         super().__init__("The Edilkamin cloud did not return the stove settings.")
+
+
+class CommandRejectedError(EdilkaminApiError, HomeAssistantError):
+    """Exception raised when the cloud refuses a command, with its reason."""
+
+    def __init__(self, command: str, response: httpx.Response):
+        try:
+            reason = response.json()
+        except ValueError:
+            reason = None
+        if isinstance(reason, dict):
+            # Skip the "error" key: it can contain account and device IDs
+            reason = reason.get("serviceError") or reason.get("message")
+        message = (
+            f"The Edilkamin cloud rejected the command {command} "
+            f"(HTTP {response.status_code}): {reason or 'no reason given'}"
+        )
+        if isinstance(reason, str) and reason.startswith("Old value not found: nvm"):
+            message += ". The cloud has no stored settings for this stove."
+        super().__init__(message)

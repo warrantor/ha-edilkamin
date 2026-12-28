@@ -2,6 +2,8 @@
 
 from unittest.mock import AsyncMock, Mock, patch
 
+from homeassistant.exceptions import HomeAssistantError
+import httpx
 import pytest
 
 from custom_components.edilkamin.api.edilkamin_async_api import EdilkaminAsyncApi
@@ -80,3 +82,41 @@ async def test_get_info_awaits_device_info_without_executor():
     assert result == {"nvm": {}}
     mock_info.assert_awaited_once_with("shared.jwt", MAC)
     hass.async_add_executor_job.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "body", "expected"),
+    [
+        (
+            400,
+            {"json": "Old value not found: nvm.user_parameters.language"},
+            "rejected the command auto_mode (HTTP 400): Old value not found: "
+            "nvm.user_parameters.language. The cloud has no stored settings "
+            "for this stove.",
+        ),
+        (
+            401,
+            {"json": {"serviceError": "No Authorization", "error": "secret-id"}},
+            "(HTTP 401): No Authorization",
+        ),
+        (502, {"text": "<html>"}, "(HTTP 502): no reason given"),
+    ],
+)
+async def test_rejected_command_shows_the_reason(status, body, expected):
+    """The reason sent by the cloud reaches the user, without any IDs."""
+    api = EdilkaminAsyncApi(
+        MAC, "user", "pass", Mock(), token_provider=AsyncMock(return_value="jwt")
+    )
+    transport = httpx.MockTransport(lambda _: httpx.Response(status, **body))
+    client = httpx.AsyncClient(transport=transport)
+
+    with (
+        patch("edilkamin.api.httpx.AsyncClient", return_value=client),
+        pytest.raises(HomeAssistantError) as error,
+    ):
+        await api.enable_auto_mode()
+
+    assert str(error.value).endswith(expected)
+    assert "secret-id" not in str(error.value)
+    assert MAC.replace(":", "").lower() not in str(error.value).lower()
