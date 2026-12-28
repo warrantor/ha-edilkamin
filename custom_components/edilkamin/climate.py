@@ -148,7 +148,7 @@ class EdilkaminClimateEntity(CoordinatorEntity, ClimateEntity):
         if fan_speed == 6:  # auto mode
             self._attr_fan_mode = FAN_PRESET_MODE_AUTO
         else:
-            self._attr_fan_mode = str(self.coordinator.get_fan_speed())
+            self._attr_fan_mode = None if fan_speed is None else str(fan_speed)
 
         power = self.coordinator.get_power_status()
         if power is True:
@@ -160,7 +160,10 @@ class EdilkaminClimateEntity(CoordinatorEntity, ClimateEntity):
             self._attr_preset_mode = PRESET_AUTO
         else:
             manual_power = self.coordinator.get_manual_power()
-            self._attr_preset_mode = PRESET_MODES[manual_power]
+            # The cloud may omit the settings ("nvm"): the preset is then unknown
+            self._attr_preset_mode = (
+                None if manual_power is None else PRESET_MODES[manual_power]
+            )
 
         self.async_write_ha_state()
 

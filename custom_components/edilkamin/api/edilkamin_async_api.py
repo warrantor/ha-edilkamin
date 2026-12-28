@@ -3,6 +3,7 @@ import logging
 
 import edilkamin
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -118,7 +119,10 @@ class EdilkaminAsyncApi:
 
     async def is_auto(self):
         """Check if the device is in auto mode."""
-        return (await self.get_info()).get("nvm").get("user_parameters").get("is_auto")
+        parameters = (await self.get_info()).get("nvm", {}).get("user_parameters", {})
+        if "is_auto" not in parameters:
+            raise SettingsUnavailableError
+        return parameters["is_auto"]
 
     async def enable_auto_mode(self):
         """Set the auto mode."""
@@ -158,3 +162,10 @@ class NotInRightStateError(EdilkaminApiError):
 
     def __init__(self):
         super().__init__("Standby mode is only available from auto mode.")
+
+
+class SettingsUnavailableError(EdilkaminApiError, HomeAssistantError):
+    """Exception raised when the cloud response has no stove settings."""
+
+    def __init__(self):
+        super().__init__("The Edilkamin cloud did not return the stove settings.")

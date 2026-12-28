@@ -156,12 +156,6 @@ class EdilkaminStandByModeSwitch(CoordinatorEntity, SwitchEntity):
         self._attr_name = "Stand by mode"
         self._attr_device_info = {"identifiers": {("edilkamin", self._mac_address)}}
 
-        # standby_waiting_time --> temps d'attente standby
-
-        standby_waiting_time_second = self.coordinator.get_standby_waiting_time()
-        standby_minutes, stand_by_sec = divmod(standby_waiting_time_second, 60)
-        standby_waiting_time = f"{standby_minutes}:{stand_by_sec} min"
-
         additional_att = {
             "description": "When the Stand-by function is active, "
             "in the automatic and crono modes, "
@@ -169,8 +163,12 @@ class EdilkaminStandByModeSwitch(CoordinatorEntity, SwitchEntity):
             "once the temperature set-point is reached"
             " and turns on again "
             "when the room temperature drops below the chosen value.",
-            "details": standby_waiting_time,
         }
+        # standby_waiting_time --> temps d'attente standby
+        standby_waiting_time_second = self.coordinator.get_standby_waiting_time()
+        if standby_waiting_time_second is not None:
+            standby_minutes, stand_by_sec = divmod(standby_waiting_time_second, 60)
+            additional_att["details"] = f"{standby_minutes}:{stand_by_sec} min"
         self._attr_extra_state_attributes = additional_att
 
     @property
